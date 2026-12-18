@@ -14,7 +14,7 @@ import pygame
 
 W, H = 800, 500
 G, K = 0.15, 0.1                      # gravity, power -> velocity scale
-BLAST_R = 28                          # blast radius
+BLAST_R, BLAST_DMG = 28, 30          # blast radius, max damage
 
 SKY_TOP, SKY_BOT = (110, 175, 220), (214, 235, 246)
 DIRT, GRASS = (107, 79, 47), (79, 138, 58)
@@ -35,6 +35,7 @@ class Game:
         self.clock = pygame.time.Clock()
         self.font = pygame.font.SysFont("couriernew,monospace", 18, bold=True)
         self.small = pygame.font.SysFont("couriernew,monospace", 14)
+        self.big = pygame.font.SysFont("couriernew,monospace", 34, bold=True)
         self.sky = self.make_sky()
         self.new_game()
 
@@ -58,9 +59,10 @@ class Game:
         ]
         self.settle_tanks()
         self.turn = 0
-        self.proj, self.fx, self.trail = [], [], []
-        self.state = "aim"            # aim | fly
+        self.proj, self.fx, self.texts, self.trail = [], [], [], []
+        self.state = "aim"            # aim | fly | over
         self.timer = 0
+        self.winner_msg = ""
         self.new_wind()
 
     def new_wind(self):
@@ -92,12 +94,18 @@ class Game:
         p["age"] += 1
 
     def explode(self, x, y):
-        r = BLAST_R
+        r, dmg = BLAST_R, BLAST_DMG
         self.fx.append({"x": x, "y": y, "r": r, "t": 0.0, "dirt": False})
         for cx in range(max(0, int(x - r)), min(W - 1, int(x + r)) + 1):
             dy = math.sqrt(max(0, r * r - (cx - x) ** 2))
             if y - dy <= self.top[cx] <= y + dy:
                 self.top[cx] = min(float(H), y + dy)
+        for t in self.tanks:
+            d = math.hypot(t.x - x, t.y - 8 - y)
+            if dmg and d < r + 14:
+                loss = max(1, round(dmg * (1 - d / (r + 14))))
+                t.hp = max(0, t.hp - loss)
+                self.texts.append({"x": t.x, "y": t.y - 40, "s": f"-{loss}", "t": 0.0})
         self.settle_tanks()
 
     def update_fly(self):
@@ -126,6 +134,14 @@ class Game:
                 self.end_turn()
 
     def end_turn(self):
+        dead = [t for t in self.tanks if t.hp <= 0]
+        if dead:
+            self.state = "over"
+            if len(dead) == 2:
+                self.winner_msg = "Draw!"
+            else:
+                self.winner_msg = f"{max(self.tanks, key=lambda t: t.hp).name} wins!"
+            return
         self.turn ^= 1
         self.new_wind()
         self.state = "aim"
@@ -152,8 +168,10 @@ class Game:
     # ------------------------------------------------------------ update
     def update(self):
         for f in self.fx:    f["t"] += 0.05
+        for f in self.texts: f["t"] += 0.02; f["y"] -= 0.5
         for p in self.trail: p[2] -= 1
         self.fx = [f for f in self.fx if f["t"] < 1]
+        self.texts = [f for f in self.texts if f["t"] < 1]
         self.trail = [p for p in self.trail if p[2] > 0]
         self.held_keys()
         if self.state == "fly":
@@ -197,6 +215,10 @@ class Game:
             pygame.draw.circle(glow, outer, (c, c), int(f["r"] * (0.4 + 0.8 * f["t"])))
             pygame.draw.circle(glow, inner, (c, c), max(1, int(f["r"] * 0.5 * (1 - f["t"]))))
             s.blit(glow, (f["x"] - c, f["y"] - c))
+        for f in self.texts:
+            img = self.font.render(f["s"], True, (183, 28, 28))
+            img.set_alpha(int(255 * (1 - f["t"])))
+            s.blit(img, img.get_rect(center=(f["x"], f["y"])))
         self.draw_hud()
         pygame.display.flip()
 
@@ -215,6 +237,13 @@ class Game:
         mode = "[N] new game"
         img = self.small.render(mode, True, (180, 175, 155))
         s.blit(img, (W - img.get_width() - 10, H - 25))
+        if self.state == "over":
+            ov = pygame.Surface((W, 120), pygame.SRCALPHA)
+            ov.fill((0, 0, 0, 150))
+            s.blit(ov, (0, H // 2 - 80))
+            for txt, font, dy in ((self.winner_msg, self.big, -40), ("Press N for a new game", self.font, 8)):
+                img = font.render(txt, True, (255, 255, 255))
+                s.blit(img, img.get_rect(center=(W // 2, H // 2 + dy)))
 
     # ------------------------------------------------------------ main
     def run(self):
