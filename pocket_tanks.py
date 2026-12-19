@@ -3,7 +3,7 @@
 Install:  pip install pygame
 Run:      python pocket_tanks.py
 
-Keys:  LEFT/RIGHT angle   UP/DOWN power   SPACE fire
+Keys:  LEFT/RIGHT angle   UP/DOWN power   1-4 weapon   SPACE fire
        N  new game                        ESC quit
 """
 import math
@@ -14,7 +14,12 @@ import pygame
 
 W, H = 800, 500
 G, K = 0.15, 0.1                      # gravity, power -> velocity scale
-BLAST_R, BLAST_DMG = 28, 30          # blast radius, max damage
+WEAPONS = [                           # name, blast radius, max damage
+    ("Missile", 28, 30),
+    ("Mega Blast", 52, 50),
+    ("Triple Shot", 22, 22),
+    ("Dirt Bomb", 42, 0),
+]
 
 SKY_TOP, SKY_BOT = (110, 175, 220), (214, 235, 246)
 DIRT, GRASS = (107, 79, 47), (79, 138, 58)
@@ -24,7 +29,7 @@ class Tank:
     def __init__(self, x, color, name, ang):
         self.x, self.y = x, 0
         self.color, self.name, self.ang = color, name, ang
-        self.pow, self.hp = 60, 100
+        self.pow, self.wpn, self.hp = 60, 0, 100
 
 
 class Game:
@@ -79,11 +84,13 @@ class Game:
     # ------------------------------------------------------------ physics
     def fire(self):
         t = self.cur
-        a = math.radians(t.ang)
-        self.proj.append({
-            "x": t.x + math.cos(a) * 18, "y": t.y - 10 - math.sin(a) * 18,
-            "vx": math.cos(a) * t.pow * K, "vy": -math.sin(a) * t.pow * K,
-            "own": self.turn, "age": 0})
+        offsets = (-7, 0, 7) if WEAPONS[t.wpn][0] == "Triple Shot" else (0,)
+        for off in offsets:
+            a = math.radians(t.ang + off)
+            self.proj.append({
+                "x": t.x + math.cos(a) * 18, "y": t.y - 10 - math.sin(a) * 18,
+                "vx": math.cos(a) * t.pow * K, "vy": -math.sin(a) * t.pow * K,
+                "w": t.wpn, "own": self.turn, "age": 0})
         self.state, self.timer = "fly", 0
 
     def step(self, p):
@@ -93,12 +100,15 @@ class Game:
         p["y"] += p["vy"]
         p["age"] += 1
 
-    def explode(self, x, y):
-        r, dmg = BLAST_R, BLAST_DMG
-        self.fx.append({"x": x, "y": y, "r": r, "t": 0.0, "dirt": False})
+    def explode(self, x, y, wi):
+        _, r, dmg = WEAPONS[wi]
+        dirt = WEAPONS[wi][0] == "Dirt Bomb"
+        self.fx.append({"x": x, "y": y, "r": r, "t": 0.0, "dirt": dirt})
         for cx in range(max(0, int(x - r)), min(W - 1, int(x + r)) + 1):
             dy = math.sqrt(max(0, r * r - (cx - x) ** 2))
-            if y - dy <= self.top[cx] <= y + dy:
+            if dirt:
+                self.top[cx] = max(80.0, self.top[cx] - dy * 0.9)
+            elif y - dy <= self.top[cx] <= y + dy:
                 self.top[cx] = min(float(H), y + dy)
         for t in self.tanks:
             d = math.hypot(t.x - x, t.y - 8 - y)
@@ -126,7 +136,7 @@ class Game:
                             hit = True
                 if hit:
                     p["dead"] = True
-                    self.explode(p["x"], p["y"])
+                    self.explode(p["x"], p["y"], p["w"])
         self.proj = [p for p in self.proj if not p.get("dead")]
         if not self.proj and not self.fx:
             self.timer += 1
@@ -153,7 +163,9 @@ class Game:
         if k == pygame.K_n:
             self.new_game(); return
         if self.state == "aim":
-            if k == pygame.K_SPACE:
+            if k in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
+                self.cur.wpn = k - pygame.K_1
+            elif k == pygame.K_SPACE:
                 self.fire()
 
     def held_keys(self):
@@ -232,7 +244,8 @@ class Game:
         panel = pygame.Rect(0, H - 34, W, 34)
         pygame.draw.rect(s, (36, 38, 33), panel)
         who = t.name
-        info = f"{who}   Angle {t.ang:5.1f}   Power {t.pow:5.1f}"
+        info = (f"{who}   Angle {t.ang:5.1f}   Power {t.pow:5.1f}   "
+                f"Weapon: {WEAPONS[t.wpn][0]}")
         s.blit(self.font.render(info, True, (235, 230, 210)), (10, H - 28))
         mode = "[N] new game"
         img = self.small.render(mode, True, (180, 175, 155))
